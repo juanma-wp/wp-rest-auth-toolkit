@@ -633,8 +633,10 @@ class CookieConfig
             return false;
         }
 
-        // Parse both URLs
+        // Parse both URLs. parse_url() is only the fallback when WordPress is not loaded.
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
         $origin_parts = function_exists('wp_parse_url') ? wp_parse_url($_SERVER['HTTP_ORIGIN']) : parse_url($_SERVER['HTTP_ORIGIN']);
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
         $site_parts = function_exists('wp_parse_url') ? wp_parse_url($site_url) : parse_url($site_url);
 
         // If parsing failed, fallback to trimmed string comparison
