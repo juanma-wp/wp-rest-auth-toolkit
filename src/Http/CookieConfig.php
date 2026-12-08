@@ -524,6 +524,8 @@ class CookieConfig
             return '';
         }
 
+        // Unslash and sanitize below. wp_unslash() is optional when WordPress is not loaded.
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
         $value = $_SERVER['HTTP_HOST'];
         if (function_exists('wp_unslash')) {
             $value = wp_unslash($value);
@@ -723,6 +725,8 @@ class CookieConfig
             return false;
         }
 
+        // Unslash below. wp_unslash() is optional when WordPress is not loaded.
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
         $origin = (string) $_SERVER['HTTP_ORIGIN'];
         if (function_exists('wp_unslash')) {
             $origin = wp_unslash($origin);
@@ -862,7 +866,9 @@ class CookieConfig
      */
     private static function multiLabelSuffixes(): array
     {
-        return [
+        // These are registrable-domain suffixes, not remote assets.
+        // phpcs:disable PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+        $suffixes = [
             'co.uk',
             'org.uk',
             'ac.uk',
@@ -884,6 +890,9 @@ class CookieConfig
             'wpengine.com',
             'kinsta.cloud',
         ];
+        // phpcs:enable PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+
+        return $suffixes;
     }
 
     /**
