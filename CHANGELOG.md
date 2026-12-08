@@ -12,6 +12,13 @@ CI follow-up after the `v1.0.1` tag. Runtime behavior is unchanged, and the tag 
 - Drop the `version` field from `composer.json` so `composer validate --strict` passes. The git tag is the package version.
 - Plugin Check: readme `Tested up to` is 7.1, the generated plugin header version matches stable tag `1.0.1`, and the non-WordPress `parse_url()` fallback is marked for the sniffer.
 
+## 1.1.0 - 2026-12-08
+
+### Added
+
+- `WPRestAuth\AuthToolkit\Http\BearerToken` reads a Bearer token and applies a plugin's authenticator only when that plugin claims the token. Any other token leaves the incoming `rest_authentication_errors` value unchanged.
+- `WPRestAuth\AuthToolkit\JWT\JwtStructure::peek()` reads a JWT header and payload without checking the signature or the expiry, so a plugin can tell its own tokens from someone else's before it verifies them.
+
 ## 1.0.1 - 2026-12-07
 
 This tag is the first git tag for the package. The library code is commit `747fcb0` (`composer.json` already declared `1.0.1`). This changelog is the only file added on top of that commit.
