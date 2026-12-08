@@ -31,7 +31,7 @@ Security fixes for REST CORS and refresh-cookie defaults. `composer.json` still 
 CI follow-up that was already on `main` after the `v1.0.1` tag:
 
 - Drop the `version` field from `composer.json` so `composer validate --strict` passes. The git tag is the package version.
-- Plugin Check: readme `Tested up to` is 7.1, the generated plugin header version matches stable tag `1.3.0`, and the non-WordPress `parse_url()` fallback is marked for the sniffer.
+- Plugin Check: readme `Tested up to` is 7.2, the generated plugin header version matches stable tag `1.3.0`, and the non-WordPress `parse_url()` fallback is marked for the sniffer.
 
 ## 1.2.0 - 2026-12-08
 
