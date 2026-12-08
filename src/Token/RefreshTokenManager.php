@@ -327,4 +327,123 @@ class RefreshTokenManager
 
         return (int) $deleted;
     }
+
+    /**
+     * Active sessions for one user, or for every user when $user_id is null.
+     *
+     * A session is active when it is not revoked and has not expired.
+     * This table does not store a last-used time.
+     *
+     * @param int $page 1-based page.
+     * @param int $per_page Page size. Clamped to 1..100.
+     * @param int|null $user_id Limit to one user.
+     * @return array{items: array<int, array<string, mixed>>, total: int}
+     */
+    public function listActive(int $page = 1, int $per_page = 20, ?int $user_id = null): array
+    {
+        global $wpdb;
+
+        $page = max(1, $page);
+        $per_page = min(100, max(1, $per_page));
+        $offset = ($page - 1) * $per_page;
+        $now = time();
+
+        $where = 'token_type = %s AND is_revoked = 0 AND expires_at > %d';
+        $args = [$this->token_type, $now];
+        if ($user_id !== null) {
+            $where .= ' AND user_id = %d';
+            $args[] = $user_id;
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $total = (int) $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT COUNT(*) FROM {$this->table_name} WHERE {$where}",
+                ...$args
+            )
+        );
+
+        $list_args = $args;
+        $list_args[] = $per_page;
+        $list_args[] = $offset;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $items = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT id, user_id, created_at, expires_at, ip_address, user_agent
+                 FROM {$this->table_name}
+                 WHERE {$where}
+                 ORDER BY created_at DESC
+                 LIMIT %d OFFSET %d",
+                ...$list_args
+            ),
+            ARRAY_A
+        );
+
+        return [
+            'items' => is_array($items) ? $items : [],
+            'total' => $total,
+        ];
+    }
+
+    /**
+     * One session row, including revoked and expired rows.
+     *
+     * @param int $token_id Session id.
+     * @return array<string, mixed>|null
+     */
+    public function findById(int $token_id): ?array
+    {
+        global $wpdb;
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $row = $wpdb->get_row(
+            $wpdb->prepare(
+                "SELECT id, user_id, created_at, expires_at, ip_address, user_agent, is_revoked
+                 FROM {$this->table_name}
+                 WHERE id = %d AND token_type = %s",
+                $token_id,
+                $this->token_type
+            ),
+            ARRAY_A
+        );
+
+        return is_array($row) ? $row : null;
+    }
+
+    /**
+     * Invalidate one active session.
+     *
+     * Returns true only when a matching active row was updated. Passing
+     * $user_id limits the update to that user, so another user's id is a no-op.
+     *
+     * @param int $token_id Session id.
+     * @param int|null $user_id Owner, when the caller must not cross users.
+     */
+    public function revokeActiveById(int $token_id, ?int $user_id = null): bool
+    {
+        global $wpdb;
+
+        $where = [
+            'id' => $token_id,
+            'token_type' => $this->token_type,
+            'is_revoked' => 0,
+        ];
+        $where_format = ['%d', '%s', '%d'];
+        if ($user_id !== null) {
+            $where['user_id'] = $user_id;
+            $where_format[] = '%d';
+        }
+
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+        $updated = $wpdb->update(
+            $this->table_name,
+            ['is_revoked' => 1],
+            $where,
+            ['%d'],
+            $where_format
+        );
+
+        return is_int($updated) && $updated > 0;
+    }
 }

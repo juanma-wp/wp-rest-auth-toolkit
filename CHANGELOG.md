@@ -12,6 +12,16 @@ CI follow-up after the `v1.0.1` tag. Runtime behavior is unchanged, and the tag 
 - Drop the `version` field from `composer.json` so `composer validate --strict` passes. The git tag is the package version.
 - Plugin Check: readme `Tested up to` is 7.1, the generated plugin header version matches stable tag `1.0.1`, and the non-WordPress `parse_url()` fallback is marked for the sniffer.
 
+## 1.2.0 - Unreleased
+
+Not tagged. `RefreshTokenManager` can list and invalidate active refresh sessions. Existing store, validate, and revoke methods are unchanged. Callers still choose the token type (`jwt` or `oauth2`) in the constructor, so an OAuth manager does not see JWT rows.
+
+### Added
+
+- `listActive()` returns a page of active sessions (not revoked, not expired) for one user or for every user. The rows include id, user, created time, expiry, IP, and user agent. There is no last-used column.
+- `findById()` reads one session, including revoked and expired rows.
+- `revokeActiveById()` sets `is_revoked` on one active row and returns true only when that row changed. An optional user id keeps the update from touching another user's session.
+
 ## 1.1.0 - 2026-12-08
 
 ### Added
