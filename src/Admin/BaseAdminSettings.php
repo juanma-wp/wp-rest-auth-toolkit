@@ -175,7 +175,19 @@ abstract class BaseAdminSettings
         $value = $settings['cors_allowed_origins'] ?? '';
         ?>
         <textarea name="<?php echo esc_attr($this->getGeneralSettingsOption()); ?>[cors_allowed_origins]" class="large-text" rows="5"><?php echo esc_textarea($value); ?></textarea>
-        <p class="description">One origin per line. Use * to allow all origins (not recommended for production).</p>
+        <p class="description">
+            One origin per line. Leave this empty to deny cross-origin requests. Same-origin requests still work.
+            A line that is only <code>*</code> is ignored and is never combined with credentials.
+            A <code>*</code> matches one DNS label: <code>https://*.example.com</code> matches <code>https://app.example.com</code>
+            and does not match <code>https://a.b.example.com</code>. The scheme and port must match exactly.
+        </p>
+        <?php if (is_string($value) && self::allowedOriginsContainBareWildcard($value)) : ?>
+            <div class="notice notice-warning inline">
+                <p>
+                    <?php esc_html_e('A bare "*" origin is ignored. It cannot be used with credentialed requests. List each origin, or use a single-label pattern such as https://*.example.com.', 'wp-rest-auth-toolkit'); ?>
+                </p>
+            </div>
+        <?php endif; ?>
         <?php
     }
 
@@ -334,6 +346,28 @@ abstract class BaseAdminSettings
         <?php
     }
 
+
+    /**
+     * Whether the saved allowlist has a line that is only "*".
+     *
+     * @param string $value Textarea value.
+     * @return bool
+     */
+    private static function allowedOriginsContainBareWildcard(string $value): bool
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $value);
+        if ($lines === false) {
+            return false;
+        }
+
+        foreach ($lines as $line) {
+            if (trim($line) === '*') {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * Sanitize general settings

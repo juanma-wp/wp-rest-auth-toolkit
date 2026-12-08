@@ -341,39 +341,181 @@ class CookieConfigTest extends TestCase
     }
 
     /**
-     * Test SameSite=None requires Secure=true validation (except localhost in dev)
+     * SameSite=None without Secure is illegal on localhost too.
      */
-    public function testSameSiteNoneRequiresSecure(): void
+    public function testSameSiteNoneWithoutSecureIsRewrittenOnLocalhost(): void
     {
-        // Test with non-localhost domain
-        $_SERVER['HTTP_HOST'] = 'example.com';
-        unset($_SERVER['HTTPS']);
-
-        CookieConfig::clearCache();
-        $config = CookieConfig::getConfig();
-
-        // Force SameSite=None to test the validation
-        if ($config['samesite'] !== 'None') {
-            define('WP_REST_AUTH_COOKIE_SAMESITE', 'None');
-            CookieConfig::clearCache();
-            $config = CookieConfig::getConfig();
-        }
-
-        if ($config['samesite'] === 'None') {
-            $this->assertTrue($config['secure'], 'Secure must be true when SameSite=None on non-localhost');
-        }
-
-        // Test localhost exception - localhost in development can have SameSite=None with Secure=false
         $_SERVER['HTTP_HOST'] = 'localhost';
-        unset($_SERVER['HTTPS']);
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO']);
+
+        $paired = CookieConfig::pairSameSiteSecure('None', false);
+
+        $this->assertSame('Lax', $paired['samesite']);
+        $this->assertFalse($paired['secure']);
+    }
+
+    /**
+     * On HTTPS, None is kept by turning Secure on.
+     */
+    public function testSameSiteNoneOnHttpsForcesSecure(): void
+    {
+        $_SERVER['HTTP_HOST'] = 'example.com';
+        $_SERVER['HTTPS'] = 'on';
+
+        $paired = CookieConfig::pairSameSiteSecure('None', false);
+
+        $this->assertSame('None', $paired['samesite']);
+        $this->assertTrue($paired['secure']);
+    }
+
+    /**
+     * WordPress reports production when WP_ENVIRONMENT_TYPE is unset.
+     * The request host still selects development.
+     */
+    public function testImplicitWordPressProductionDoesNotOverrideHost(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE');
+        $_SERVER['HTTP_HOST'] = 'localhost:8884';
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_ORIGIN']);
+        $callsBefore = $GLOBALS['wp_get_environment_type_calls'] ?? 0;
+
+        CookieConfig::clearCache();
+
+        $this->assertSame('development', CookieConfig::getEnvironment());
+        $this->assertSame($callsBefore, $GLOBALS['wp_get_environment_type_calls'] ?? 0);
+    }
+
+    public function testExplicitEnvironmentTypeOverridesHost(): void
+    {
+        $_SERVER['HTTP_HOST'] = 'localhost';
+        putenv('WP_ENVIRONMENT_TYPE=production');
+
+        CookieConfig::clearCache();
+
+        $this->assertSame('production', CookieConfig::getEnvironment());
+        $this->assertTrue(CookieConfig::isProduction());
+    }
+
+    public function testExplicitLocalEnvironmentIsDevelopment(): void
+    {
+        $_SERVER['HTTP_HOST'] = 'example.com';
+        putenv('WP_ENVIRONMENT_TYPE=local');
+
+        CookieConfig::clearCache();
+
+        $this->assertSame('development', CookieConfig::getEnvironment());
+        $this->assertTrue(CookieConfig::isDevelopment());
+    }
+
+    /**
+     * Another port on the same host is same-site, so HTTP development stays Lax.
+     */
+    public function testDifferentPortIsSameSiteOnHttpLocalhost(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE');
+        $_SERVER['HTTP_HOST'] = 'localhost:8884';
+        $_SERVER['HTTP_ORIGIN'] = 'http://localhost:5173';
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO']);
 
         CookieConfig::clearCache();
         $config = CookieConfig::getConfig();
 
-        if ($config['samesite'] === 'None' && $config['environment'] === 'development') {
-            // On localhost in development, secure can be false even with SameSite=None
-            $this->assertIsBool($config['secure'], 'Secure should be a boolean on localhost in development');
-        }
+        $this->assertSame('development', $config['environment']);
+        $this->assertSame('Lax', $config['samesite']);
+        $this->assertFalse($config['secure']);
+    }
+
+    public function testHttpCrossSiteDevelopmentDoesNotUseNone(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE');
+        $_SERVER['HTTP_HOST'] = 'localhost';
+        $_SERVER['HTTP_ORIGIN'] = 'http://evil.example';
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO']);
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('Lax', $config['samesite']);
+        $this->assertFalse($config['secure']);
+    }
+
+    public function testSiblingSubdomainsAreSameSite(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE=production');
+        $_SERVER['HTTP_HOST'] = 'api.example.com';
+        $_SERVER['HTTPS'] = 'on';
+        $_SERVER['HTTP_ORIGIN'] = 'https://app.example.com';
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('production', $config['environment']);
+        $this->assertSame('Strict', $config['samesite']);
+        $this->assertTrue($config['secure']);
+    }
+
+    public function testDifferentRegistrableDomainIsCrossSite(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE=production');
+        $_SERVER['HTTP_HOST'] = 'api.example.com';
+        $_SERVER['HTTPS'] = 'on';
+        $_SERVER['HTTP_ORIGIN'] = 'https://example.com.evil.net';
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('None', $config['samesite']);
+        $this->assertTrue($config['secure']);
+    }
+
+    public function testPlatformSuffixSiblingsAreCrossSite(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE=production');
+        $_SERVER['HTTP_HOST'] = 'foo.vercel.app';
+        $_SERVER['HTTPS'] = 'on';
+        $_SERVER['HTTP_ORIGIN'] = 'https://bar.vercel.app';
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('None', $config['samesite']);
+        $this->assertTrue($config['secure']);
+    }
+
+    public function testHttpsCrossSiteDevelopmentUsesNoneWithSecure(): void
+    {
+        putenv('WP_ENVIRONMENT_TYPE');
+        $_SERVER['HTTP_HOST'] = 'localhost:8884';
+        $_SERVER['HTTPS'] = 'on';
+        $_SERVER['HTTP_ORIGIN'] = 'https://spa.example';
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('development', $config['environment']);
+        $this->assertSame('None', $config['samesite']);
+        $this->assertTrue($config['secure']);
+    }
+
+    /**
+     * A saved or constant None without Secure is rewritten inside getConfig.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testGetConfigRewritesConstantNoneWithoutSecure(): void
+    {
+        define('WP_REST_AUTH_COOKIE_SAMESITE', 'None');
+        define('WP_REST_AUTH_COOKIE_SECURE', 'false');
+
+        $_SERVER['HTTP_HOST'] = 'localhost';
+        unset($_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'], $_SERVER['HTTP_ORIGIN']);
+
+        CookieConfig::clearCache();
+        $config = CookieConfig::getConfig();
+
+        $this->assertSame('Lax', $config['samesite']);
+        $this->assertFalse($config['secure']);
     }
 
     /**
@@ -382,6 +524,7 @@ class CookieConfigTest extends TestCase
     protected function tearDown(): void
     {
         $_SERVER = $this->original_server;
+        putenv('WP_ENVIRONMENT_TYPE');
         CookieConfig::clearCache();
         parent::tearDown();
     }

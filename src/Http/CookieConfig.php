@@ -167,29 +167,26 @@ class CookieConfig
     /**
      * Get environment-specific default configuration
      *
+     * SameSite=None is selected only for a schemeful cross-site request that
+     * is also HTTPS. Another port on the same host is same-site. Browsers
+     * reject SameSite=None without Secure, including on localhost, so plain
+     * HTTP stays Lax.
+     *
      * @param string $environment Current environment
      * @return array<string, mixed>
      */
     private static function getEnvironmentDefaults(string $environment): array
     {
         $defaults = [];
+        $https = self::isSecure();
+        $crossSite = self::isCrossSite();
+        $sameSiteValue = self::ENV_PRODUCTION === $environment ? 'Strict' : 'Lax';
 
         switch ($environment) {
             case self::ENV_DEVELOPMENT:
-                $is_secure = self::isSecure();
-                $is_cross_origin = self::isCrossOrigin();
-
-                // For localhost development, default to None only for cross-origin requests
-                // Browsers allow SameSite=None without Secure on localhost
-                $http_host = $_SERVER['HTTP_HOST'] ?? '';
-                $is_localhost = in_array($http_host, ['localhost', '127.0.0.1', '::1'], true) ||
-                                0 === strpos($http_host, 'localhost:') ||
-                                0 === strpos($http_host, '127.0.0.1:');
-
                 $defaults = [
-                    'secure'   => $is_secure, // Use actual HTTPS status, but allow HTTP on localhost
-                    // SameSite=None only when cross-origin (with or without HTTPS on localhost)
-                    'samesite' => $is_cross_origin && ($is_localhost || $is_secure) ? 'None' : 'Lax',
+                    'secure'   => $https,
+                    'samesite' => ($crossSite && $https) ? 'None' : 'Lax',
                     'path'     => '/',
                 ];
                 break;
@@ -197,7 +194,7 @@ class CookieConfig
             case self::ENV_STAGING:
                 $defaults = [
                     'secure'   => true,
-                    'samesite' => 'Lax', // Relaxed for testing
+                    'samesite' => ($crossSite && $https) ? 'None' : $sameSiteValue,
                     'path'     => '/',
                 ];
                 break;
@@ -205,7 +202,7 @@ class CookieConfig
             case self::ENV_PRODUCTION:
                 $defaults = [
                     'secure'   => true,
-                    'samesite' => 'Strict', // Maximum security
+                    'samesite' => ($crossSite && $https) ? 'None' : $sameSiteValue,
                     'path'     => '/wp-json/',
                 ];
                 break;
@@ -334,23 +331,10 @@ class CookieConfig
      */
     private static function validateConfig(array $config): array
     {
-        // SameSite=None requires Secure=true, except on localhost in development
-        // Modern browsers allow SameSite=None with Secure=false on localhost
-        if ('None' === $config['samesite']) {
-            $is_development = self::isDevelopment();
-            $http_host = $_SERVER['HTTP_HOST'] ?? '';
-            $is_localhost_host = 'localhost' === $http_host ||
-                                 0 === strpos($http_host, 'localhost:') ||
-                                 '127.0.0.1' === $http_host ||
-                                 0 === strpos($http_host, '127.0.0.1:');
-
-            $is_localhost = $is_development && $is_localhost_host;
-
-            // Only force secure=true if not localhost in development
-            if (!$is_localhost) {
-                $config['secure'] = true;
-            }
-        }
+        // Browsers reject SameSite=None without Secure, including on localhost.
+        $paired = self::pairSameSiteSecure((string) $config['samesite'], (bool) $config['secure']);
+        $config['samesite'] = $paired['samesite'];
+        $config['secure'] = $paired['secure'];
 
         // Validate SameSite value
         $config['samesite'] = self::validateSameSite($config['samesite']);
@@ -437,31 +421,77 @@ class CookieConfig
     /**
      * Detect current environment
      *
+     * An explicit WP_ENVIRONMENT_TYPE constant or environment variable wins.
+     * `local` is development. WordPress 5.5+ returns `production` from
+     * wp_get_environment_type() when that value is unset. That implicit
+     * default is ignored so the request host and WP_DEBUG still select
+     * development or staging.
+     *
      * @return string One of: 'development', 'staging', 'production'
      */
     private static function detectEnvironment(): string
     {
-        // Use WordPress environment type if available (WP 5.5+)
-        if (function_exists('wp_get_environment_type')) {
-            $wp_env = wp_get_environment_type();
-            // Normalize 'local' to 'development'
-            if ('local' === $wp_env) {
-                return self::ENV_DEVELOPMENT;
-            }
-            // Only return if it matches one of our expected values
-            if (in_array($wp_env, [self::ENV_DEVELOPMENT, self::ENV_STAGING, self::ENV_PRODUCTION], true)) {
-                return $wp_env;
+        $explicit = self::explicitEnvironmentType();
+        if (null !== $explicit) {
+            return $explicit;
+        }
+
+        return self::detectEnvironmentFromHost();
+    }
+
+    /**
+     * Read an explicit WP_ENVIRONMENT_TYPE, ignoring WordPress's production default.
+     *
+     * The constant wins over the environment variable, matching WordPress.
+     * An invalid explicit value is production, which is how core treats it,
+     * and it still wins over the host fallback.
+     *
+     * @return string|null development, staging, production, or null when unset
+     */
+    private static function explicitEnvironmentType(): ?string
+    {
+        $raw = null;
+
+        if (defined('WP_ENVIRONMENT_TYPE')) {
+            $constant = constant('WP_ENVIRONMENT_TYPE');
+            if (is_string($constant) && $constant !== '') {
+                $raw = $constant;
             }
         }
 
-        // Fallback detection based on domain and WP_DEBUG
-        $host = '';
-        if (isset($_SERVER['HTTP_HOST'])) {
-            $value = function_exists('wp_unslash') ? wp_unslash($_SERVER['HTTP_HOST']) : stripslashes($_SERVER['HTTP_HOST']);
-            $host = strtolower(self::sanitizeTextField($value));
+        if (null === $raw && function_exists('getenv')) {
+            $env = getenv('WP_ENVIRONMENT_TYPE');
+            if (is_string($env) && $env !== '') {
+                $raw = $env;
+            }
         }
 
-        // Development indicators
+        if (null === $raw) {
+            return null;
+        }
+
+        $raw = strtolower(trim($raw));
+        if ('local' === $raw) {
+            return self::ENV_DEVELOPMENT;
+        }
+        if (in_array($raw, [self::ENV_DEVELOPMENT, self::ENV_STAGING, self::ENV_PRODUCTION], true)) {
+            return $raw;
+        }
+
+        return self::ENV_PRODUCTION;
+    }
+
+    /**
+     * Classify the request host when WP_ENVIRONMENT_TYPE is unset.
+     *
+     * The port is removed first. localhost:8884 is still localhost.
+     *
+     * @return string
+     */
+    private static function detectEnvironmentFromHost(): string
+    {
+        $host = self::requestHost();
+
         if (
             in_array($host, ['localhost', '127.0.0.1', '::1'], true) ||
             substr($host, -6) === '.local' ||
@@ -472,7 +502,6 @@ class CookieConfig
             return self::ENV_DEVELOPMENT;
         }
 
-        // Staging indicators
         if (
             false !== strpos($host, 'staging') ||
             false !== strpos($host, 'dev') ||
@@ -482,6 +511,46 @@ class CookieConfig
         }
 
         return self::ENV_PRODUCTION;
+    }
+
+    /**
+     * Host name from HTTP_HOST, without a port.
+     *
+     * @return string
+     */
+    private static function requestHost(): string
+    {
+        if (!isset($_SERVER['HTTP_HOST'])) {
+            return '';
+        }
+
+        // Unslash and sanitize below. wp_unslash() is optional when WordPress is not loaded.
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+        $value = $_SERVER['HTTP_HOST'];
+        if (function_exists('wp_unslash')) {
+            $value = wp_unslash($value);
+        } else {
+            $value = stripslashes((string) $value);
+        }
+
+        $host = strtolower(trim(self::sanitizeTextField($value)));
+        if ($host === '') {
+            return '';
+        }
+
+        if ($host[0] === '[') {
+            $end = strpos($host, ']');
+            if ($end !== false) {
+                return substr($host, 1, $end - 1);
+            }
+        }
+
+        $colon = strpos($host, ':');
+        if ($colon !== false) {
+            return substr($host, 0, $colon);
+        }
+
+        return $host;
     }
 
     /**
@@ -614,48 +683,216 @@ class CookieConfig
     }
 
     /**
-     * Check if request is cross-origin
+     * Force a browser-legal SameSite and Secure pair.
      *
-     * Compares the Origin header with the site URL using normalized URL parsing.
-     * Handles trailing slashes, protocol differences, ports, and case sensitivity.
+     * SameSite=None without Secure is rejected by Chrome and Firefox, including
+     * on localhost. On an HTTPS request, Secure is turned on. On plain HTTP,
+     * SameSite is lowered to Lax so a same-site cookie can still be stored.
      *
-     * @return bool True if cross-origin
+     * @param string $samesite Proposed SameSite value.
+     * @param bool   $secure   Proposed Secure flag.
+     * @return array{samesite: string, secure: bool}
      */
-    private static function isCrossOrigin(): bool
+    public static function pairSameSiteSecure(string $samesite, bool $secure): array
     {
-        if (!isset($_SERVER['HTTP_ORIGIN'])) {
+        if ('None' === $samesite && !$secure) {
+            if (self::isSecure()) {
+                $secure = true;
+            } else {
+                $samesite = 'Lax';
+            }
+        }
+
+        return [
+            'samesite' => $samesite,
+            'secure'   => $secure,
+        ];
+    }
+
+    /**
+     * Whether the Origin header is a different schemeful site than this site.
+     *
+     * Same-site is the scheme plus the registrable domain. Ports are ignored:
+     * http://localhost:5173 and http://localhost:8884 are the same site.
+     * https://app.example.com and https://api.example.com are the same site.
+     * A missing Origin is treated as same-site.
+     *
+     * @return bool True when the request is cross-site.
+     */
+    private static function isCrossSite(): bool
+    {
+        if (!isset($_SERVER['HTTP_ORIGIN']) || $_SERVER['HTTP_ORIGIN'] === '') {
             return false;
         }
 
-        // Get site URL
-        $site_url = function_exists('get_site_url') ? get_site_url() : '';
-        if (empty($site_url)) {
+        // Unslash below. wp_unslash() is optional when WordPress is not loaded.
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+        $origin = (string) $_SERVER['HTTP_ORIGIN'];
+        if (function_exists('wp_unslash')) {
+            $origin = wp_unslash($origin);
+        }
+
+        $originParts = self::parseHttpUrl($origin);
+        if (null === $originParts) {
+            return true;
+        }
+
+        $siteParts = self::currentSiteParts();
+        if (null === $siteParts) {
             return false;
         }
 
-        // Parse both URLs. parse_url() is only the fallback when WordPress is not loaded.
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
-        $origin_parts = function_exists('wp_parse_url') ? wp_parse_url($_SERVER['HTTP_ORIGIN']) : parse_url($_SERVER['HTTP_ORIGIN']);
-        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
-        $site_parts = function_exists('wp_parse_url') ? wp_parse_url($site_url) : parse_url($site_url);
-
-        // If parsing failed, fallback to trimmed string comparison
-        if (!$origin_parts || !$site_parts) {
-            return trim($_SERVER['HTTP_ORIGIN']) !== trim($site_url);
+        if ($originParts['scheme'] !== $siteParts['scheme']) {
+            return true;
         }
 
-        // Normalize and compare components
-        $origin_scheme = strtolower($origin_parts['scheme'] ?? 'http');
-        $site_scheme = strtolower($site_parts['scheme'] ?? 'http');
-        $origin_host = strtolower($origin_parts['host'] ?? '');
-        $site_host = strtolower($site_parts['host'] ?? '');
-        $origin_port = $origin_parts['port'] ?? null;
-        $site_port = $site_parts['port'] ?? null;
+        return self::registrableDomain($originParts['host']) !== self::registrableDomain($siteParts['host']);
+    }
 
-        // Different scheme, host, or port = cross-origin
-        return $origin_scheme !== $site_scheme ||
-               $origin_host !== $site_host ||
-               $origin_port !== $site_port;
+    /**
+     * Scheme and host for this WordPress site.
+     *
+     * get_site_url() wins when it is available. Otherwise the request host is
+     * used, with the port removed, and the scheme follows HTTPS detection.
+     *
+     * @return array{scheme: string, host: string}|null
+     */
+    private static function currentSiteParts(): ?array
+    {
+        if (function_exists('get_site_url')) {
+            $siteUrl = get_site_url();
+            if (is_string($siteUrl) && $siteUrl !== '') {
+                $parts = self::parseHttpUrl($siteUrl);
+                if (null !== $parts) {
+                    return $parts;
+                }
+            }
+        }
+
+        $host = self::requestHost();
+        if ($host === '') {
+            return null;
+        }
+
+        return [
+            'scheme' => self::isSecure() ? 'https' : 'http',
+            'host'   => $host,
+        ];
+    }
+
+    /**
+     * Parse an absolute http(s) URL into a scheme and host.
+     *
+     * @param string $url URL or Origin value.
+     * @return array{scheme: string, host: string}|null
+     */
+    private static function parseHttpUrl(string $url): ?array
+    {
+        $url = trim($url);
+        if ($url === '') {
+            return null;
+        }
+
+        // parse_url() is only the fallback when WordPress is not loaded.
+        // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url
+        $parts = function_exists('wp_parse_url') ? wp_parse_url($url) : parse_url($url);
+        if (!is_array($parts) || empty($parts['host']) || empty($parts['scheme'])) {
+            return null;
+        }
+
+        $scheme = strtolower((string) $parts['scheme']);
+        if ($scheme !== 'http' && $scheme !== 'https') {
+            return null;
+        }
+
+        $host = strtolower((string) $parts['host']);
+        if ($host !== '' && $host[0] === '[' && substr($host, -1) === ']') {
+            $host = substr($host, 1, -1);
+        }
+
+        return [
+            'scheme' => $scheme,
+            'host'   => $host,
+        ];
+    }
+
+    /**
+     * Registrable domain used for the SameSite site boundary.
+     *
+     * This is not the public suffix list. A short set of multi-label suffixes
+     * (co.uk, vercel.app, and similar) keeps foo.vercel.app and bar.vercel.app
+     * cross-site. Other hosts use the last two labels, so app.example.com and
+     * api.example.com are the same site. localhost and IP addresses stand alone.
+     *
+     * @param string $host Host name without a port.
+     * @return string
+     */
+    private static function registrableDomain(string $host): string
+    {
+        $host = strtolower(rtrim($host, '.'));
+        if ($host === '' || $host === 'localhost' || self::isIpHost($host)) {
+            return $host;
+        }
+
+        $labels = explode('.', $host);
+        $count = count($labels);
+        if ($count < 2) {
+            return $host;
+        }
+
+        $tail2 = $labels[$count - 2] . '.' . $labels[$count - 1];
+        if ($count >= 3 && in_array($tail2, self::multiLabelSuffixes(), true)) {
+            return $labels[$count - 3] . '.' . $tail2;
+        }
+
+        return $tail2;
+    }
+
+    /**
+     * Whether a host is an IP address.
+     *
+     * @param string $host Host without brackets.
+     * @return bool
+     */
+    private static function isIpHost(string $host): bool
+    {
+        return filter_var($host, FILTER_VALIDATE_IP) !== false;
+    }
+
+    /**
+     * Multi-label suffixes that are their own site boundary.
+     *
+     * @return array<int, string>
+     */
+    private static function multiLabelSuffixes(): array
+    {
+        // These are registrable-domain suffixes, not remote assets.
+        // phpcs:disable PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+        $suffixes = [
+            'co.uk',
+            'org.uk',
+            'ac.uk',
+            'gov.uk',
+            'com.au',
+            'net.au',
+            'org.au',
+            'co.nz',
+            'co.jp',
+            'com.br',
+            'com.mx',
+            'github.io',
+            'vercel.app',
+            'netlify.app',
+            'herokuapp.com',
+            'pages.dev',
+            'workers.dev',
+            'azurewebsites.net',
+            'wpengine.com',
+            'kinsta.cloud',
+        ];
+        // phpcs:enable PluginCheck.CodeAnalysis.Offloading.OffloadedContent
+
+        return $suffixes;
     }
 
     /**
