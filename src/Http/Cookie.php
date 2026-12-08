@@ -45,6 +45,15 @@ class Cookie
             $options['samesite'] = apply_filters('wp_rest_auth_cookie_samesite', $options['samesite']);
         }
 
+        // A filter can ask for SameSite=None after the caller set Secure.
+        // Browsers reject that pair, including on localhost.
+        $paired = CookieConfig::pairSameSiteSecure(
+            (string) $options['samesite'],
+            (bool) $options['secure']
+        );
+        $options['samesite'] = $paired['samesite'];
+        $options['secure'] = $paired['secure'];
+
         // TO-DO: Set PHP 8.1 as the minimal version for this plugin and remove this
         // extra code (just return one setcookie)
 

@@ -4,7 +4,7 @@ Tags: authentication, jwt, oauth2, rest-api, security
 Requires at least: 5.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.3.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -46,6 +46,11 @@ This library provides building blocks for authentication. It's designed to be in
 Yes, fully compatible with WordPress 5.6 and above, including the latest WordPress 6.x versions.
 
 == Changelog ==
+
+= 1.3.0 =
+* REST CORS is limited to the allowlist. An empty list denies cross-origin requests. A bare "*" is ignored and is never combined with credentials.
+* A wildcard matches one DNS label. Scheme and port must match.
+* SameSite=None is never sent without Secure. Another port on the same host is same-site. An unset WP_ENVIRONMENT_TYPE no longer forces production.
 
 = 1.0.1 =
 * Refactored RefreshTokenManager to remove cache group parameter

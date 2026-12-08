@@ -148,15 +148,32 @@ Cookie::set('refresh_token', $token, [
     'domain' => $config['domain']
 ]);
 
-// Check environment
+// Check environment.
+// An explicit WP_ENVIRONMENT_TYPE wins. When it is unset, WordPress's
+// default of "production" is not used: localhost (any port), .local, .test,
+// .localhost, and WP_DEBUG are development.
 if (CookieConfig::isDevelopment()) {
     // Development-specific logic
 }
 
-// Handle CORS
+// SameSite=None is never emitted without Secure, including on localhost.
+// Another port on the same host is same-site (scheme + registrable domain).
+// None is used only for a cross-site HTTPS request.
+
+// Handle CORS. An empty list denies cross-origin requests.
+// Same-origin requests still work: browsers do not need these headers.
+// A bare "*" is ignored and is never combined with credentials.
+// "*" matches one DNS label: https://*.example.com matches https://app.example.com
+// and does not match https://a.b.example.com. Scheme and port must match.
 Cors::handleRequest([
     'https://app.example.com',
-    'https://admin.example.com'
+    'https://*.example.com'
+]);
+
+// On WordPress, this also removes core's rest_send_cors_headers callback
+// so an origin outside the list is not reflected with credentials.
+Cors::enableForWordPress([
+    'https://app.example.com'
 ]);
 
 // Create standardized responses

@@ -11,7 +11,5 @@ parameters:
         - '#Constant DAY_IN_SECONDS not found#'
         # Ignore WordPress functions
         - '#Function .+ not found#'
-        # Ignore unreachable code warnings
-        - '#Unreachable statement#'
         # Allow missing type hints
         - identifier: missingType.iterableValue
