@@ -9,6 +9,15 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 CI follow-up after the `v1.0.1` tag. Runtime behavior is unchanged, and the tag stays on `4dec5de`.
 
+## 1.1.0 - Unreleased
+
+Not tagged yet. Plugins can depend on this once `v1.1.0` exists.
+
+### Added
+
+- `WPRestAuth\AuthToolkit\Http\BearerToken` reads a Bearer token and applies a plugin's authenticator only when that plugin claims the token. Any other token leaves the incoming `rest_authentication_errors` value unchanged.
+- `WPRestAuth\AuthToolkit\JWT\JwtStructure::peek()` reads a JWT header and payload without checking the signature or the expiry, so a plugin can tell its own tokens from someone else's before it verifies them.
+
 - Drop the `version` field from `composer.json` so `composer validate --strict` passes. The git tag is the package version.
 - Plugin Check: readme `Tested up to` is 7.1, the generated plugin header version matches stable tag `1.0.1`, and the non-WordPress `parse_url()` fallback is marked for the sniffer.
 
